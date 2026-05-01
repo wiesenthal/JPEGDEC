@@ -5047,7 +5047,32 @@ static int DecodeJPEG(JPEGIMAGE *pJPEG)
     // Scale down the MCUs by the requested amount
     mcuCX >>= iScaleShift;
     mcuCY >>= iScaleShift;
-    
+
+    // Fix: setCropArea + scale != 1 unit-mismatch
+    //
+    // JPEGDEC's row/col skip checks (`y*mcuCY < pJPEG->iCropY` ~line 5111,
+    // `x*mcuCX < pJPEG->iCropX` ~line 5135) and the band-position formula
+    // (`jd.y = pJPEG->iYOffset + (y * mcuCY) - pJPEG->iCropY` ~line 5317)
+    // compare iCropX/Y/CX/CY (set by setCropArea in SOURCE pixels) against
+    // y*mcuCY / x*mcuCX which were just shifted to OUTPUT pixels above.
+    // At scale != 1 the comparison is unit-mismatched: at scale=4 the
+    // decoder skips ~scale× too many rows and emits negative jd.y values,
+    // producing under-decoded / mangled output (~½ the expected rows at
+    // scale=2, ~¼ at scale=4).
+    //
+    // Convert iCropX/Y/CX/CY to output pixels in place AFTER cy/cx (lines
+    // 5013-5040 in upstream) which need source units, BEFORE the loop
+    // body (line 5109+) which compares against output units. The
+    // framebuffer-mode pointer arithmetic at lines 5114-5124 (iPitch =
+    // iCropCX, ty = (y*mcuCY) - iCropY, usPixels += ty * iPitch) also
+    // becomes correct under this shift — all units now match in output px.
+    if (iScaleShift > 0) {
+        pJPEG->iCropX  >>= iScaleShift;
+        pJPEG->iCropY  >>= iScaleShift;
+        pJPEG->iCropCX >>= iScaleShift;
+        pJPEG->iCropCY >>= iScaleShift;
+    }
+
     iQuant1 = pJPEG->sQuantTable[pJPEG->JPCI[0].quant_tbl_no*DCTSIZE]; // DC quant values
     iQuant2 = pJPEG->sQuantTable[pJPEG->JPCI[1].quant_tbl_no*DCTSIZE];
     iQuant3 = pJPEG->sQuantTable[pJPEG->JPCI[2].quant_tbl_no*DCTSIZE];
