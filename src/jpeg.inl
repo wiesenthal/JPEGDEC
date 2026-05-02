@@ -5322,7 +5322,15 @@ static int DecodeJPEG(JPEGIMAGE *pJPEG)
                 } // normal MCU drawing
                 xoff += mcuCX;
             } // if not skipped
-            if (pJPEG->pFramebuffer == NULL && (xoff == iPitch || x == cx-1) && !iSkipMask) // time to draw
+            // Fix: also fire the cb at end-of-row when there's pending xoff
+            // data, even if the current MCU is skipped. Without this, when a
+            // row's last visible MCU is followed by skipped MCUs (e.g. crop
+            // spanning [iCropX, iCropX+iCropCX) and x=cx-1 lying past
+            // iCropX+iCropCX), the cb never fires for the 2nd+ band of the
+            // row — pixels are written into pAlignedPixels but never
+            // reported, producing a static garbage strip at the crop's right
+            // edge once iCropCX > iMCUCount*mcuCX (multi-band per row).
+            if (pJPEG->pFramebuffer == NULL && ((xoff == iPitch && !iSkipMask) || (x == cx-1 && xoff > 0))) // time to draw
             {
                 int iAdjust;
                 int iCurW, iCurH;
