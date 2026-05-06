@@ -35,6 +35,18 @@ void JPEG_setFramebuffer(JPEGIMAGE *pJPEG, void *pFramebuffer);
 // Include the C code which does the actual work
 #include "jpeg.inl"
 
+// Lossless MCU-aligned crop (independent from decoder state)
+#include "jpeg_lossless_crop.inl"
+
+int JPEGDEC::losslessCrop(const uint8_t *src, size_t srcLen,
+                          uint8_t *out, size_t outCap,
+                          int cropX, int cropY, int cropW, int cropH,
+                          int *outErr)
+{
+    return JPEG_losslessCrop(src, srcLen, out, outCap,
+                             cropX, cropY, cropW, cropH, outErr);
+}
+
 void JPEGDEC::setFramebuffer(void *pFramebuffer)
 {
     JPEG_setFramebuffer(&_jpeg, pFramebuffer);

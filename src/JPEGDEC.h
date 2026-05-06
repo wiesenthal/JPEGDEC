@@ -281,6 +281,23 @@ class JPEGDEC
     void setPixelType(int iType); // defaults to little endian
     int getPixelType();
     void setMaxOutputSize(int iMaxMCUs);
+    //
+    // Lossless MCU-aligned crop. Re-encodes coefficients without IDCT, so the
+    // output decodes to the EXACT same pixels as the cropped source region.
+    // Caller-supplied (src, srcLen) buffer holds a baseline JPEG; output goes
+    // into (out, outCap). Crop rectangle is in source pixels and must align
+    // to MCU size (typically 16 px for 4:2:0/4:2:2). Returns bytes written
+    // to `out`, or 0 on failure (check *outErr if non-NULL).
+    //
+    // This is independent from the decoder state — does NOT require open()
+    // to have been called.
+    //
+    // Reference: libjpeg-turbo transupp.c do_crop().
+    //
+    static int losslessCrop(const uint8_t *src, size_t srcLen,
+                            uint8_t *out, size_t outCap,
+                            int cropX, int cropY, int cropW, int cropH,
+                            int *outErr);
 
   private:
     JPEGIMAGE _jpeg;
