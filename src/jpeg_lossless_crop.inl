@@ -670,7 +670,13 @@ static int JPEG_losslessCrop(const uint8_t *src, size_t srcLen,
         return 0;
     }
 
-    LCState st;
+    // LCState is ~10 KB (8 Huffman tables × ~1.2 KB each — encoder + decoder
+    // sides for 4 DC + 4 AC slots per JPEG spec). Heap-alloc rather than
+    // burn the caller's stack. On ESP32 the loopTask stack is 8 KB so this
+    // would otherwise trip the stack-canary watchpoint on entry.
+    LCState *stp = (LCState *)malloc(sizeof(LCState));
+    if (!stp) { if (outErr) *outErr = LC_ERR_INTERNAL; return 0; }
+    LCState &st = *stp;
     memset(&st, 0, sizeof(st));
     st.src = src;
     st.srcLen = srcLen;
@@ -683,29 +689,29 @@ static int JPEG_losslessCrop(const uint8_t *src, size_t srcLen,
     // Parse header (emits SOI + APPn + DQT + DHT + modified SOF + SOS to out).
     if (!lc_parseHeader(&st, cropW, cropH)) {
         if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-        return 0;
+        free(stp); return 0;
     }
 
     // Sanity checks on what we got from the header
     if (st.numComps < 1 || st.numComps > LC_MAX_COMPS) {
         if (outErr) *outErr = LC_ERR_BAD_NUM_COMPS;
-        return 0;
+        free(stp); return 0;
     }
     if (st.mcuPxW <= 0 || st.mcuPxH <= 0) {
         if (outErr) *outErr = LC_ERR_BAD_SOF;
-        return 0;
+        free(stp); return 0;
     }
     // MCU alignment of crop in source pixels
     if ((cropX % st.mcuPxW) != 0 || (cropW % st.mcuPxW) != 0 ||
         (cropY % st.mcuPxH) != 0 || (cropH % st.mcuPxH) != 0) {
         if (outErr) *outErr = LC_ERR_NOT_MCU_ALIGNED;
-        return 0;
+        free(stp); return 0;
     }
     // Crop bounds (allow last MCU row/col to extend past height/width per JPEG spec)
     if (cropX + cropW > ((st.width + st.mcuPxW - 1) / st.mcuPxW) * st.mcuPxW ||
         cropY + cropH > ((st.height + st.mcuPxH - 1) / st.mcuPxH) * st.mcuPxH) {
         if (outErr) *outErr = LC_ERR_CROP_OOB;
-        return 0;
+        free(stp); return 0;
     }
 
     // Compute MCU grid (in source pixel units)
@@ -736,22 +742,22 @@ static int JPEG_losslessCrop(const uint8_t *src, size_t srcLen,
                 const LCHuff *acH = &st.acHuff[st.comp[ci].acTblSel];
                 if (!dcH->present || !acH->present) {
                     if (outErr) *outErr = LC_ERR_BAD_DHT;
-                    return 0;
+                    free(stp); return 0;
                 }
                 for (int bi = 0; bi < blocksThisComp; bi++) {
                     if (keep) {
                         if (!lc_decodeBlock(&st, &srcDc[ci], dcH, acH, blockBuf)) {
                             if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-                            return 0;
+                            free(stp); return 0;
                         }
                         if (!lc_encodeBlock(&st, &outDc[ci], dcH, acH, blockBuf)) {
                             if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-                            return 0;
+                            free(stp); return 0;
                         }
                     } else {
                         if (!lc_skipDecodeBlock(&st, &srcDc[ci], dcH, acH)) {
                             if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-                            return 0;
+                            free(stp); return 0;
                         }
                     }
                 }
@@ -766,7 +772,7 @@ static int JPEG_losslessCrop(const uint8_t *src, size_t srcLen,
                 // and DC predictors reset. We consume the marker and reset.
                 if (!lc_consumeSrcRestart(&st, srcDc)) {
                     if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-                    return 0;
+                    free(stp); return 0;
                 }
             }
         }
@@ -775,14 +781,16 @@ static int JPEG_losslessCrop(const uint8_t *src, size_t srcLen,
     // Pad output bit buffer to byte boundary, then write EOI
     if (!lc_flushBitsToByte(&st)) {
         if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-        return 0;
+        free(stp); return 0;
     }
     if (!lc_putByte(&st, 0xFF) || !lc_putByte(&st, 0xD9)) {
         if (outErr) *outErr = st.err ? st.err : LC_ERR_INTERNAL;
-        return 0;
+        free(stp); return 0;
     }
 
-    return (int)st.outPos;
+    int ret = (int)st.outPos;
+    free(stp);
+    return ret;
 }
 
 #endif // JPEG_LOSSLESS_CROP_INL
